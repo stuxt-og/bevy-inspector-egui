@@ -41,6 +41,8 @@ use std::any::TypeId;
 use std::marker::PhantomData;
 use std::path::Path;
 
+use rustc_hash::FxHashSet;
+
 use crate::utils::{self, pretty_type_name, pretty_type_name_str};
 use bevy_asset::{Asset, AssetServer, Assets, ReflectAsset, UntypedAssetId};
 use bevy_ecs::component::Mutable;
@@ -316,6 +318,93 @@ pub fn ui_for_entities_filtered<F>(
                         ui,
                         id,
                         &type_registry,
+                    );
+                    queue.apply(world);
+                }
+            });
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ComponentFilterMode {
+    #[default]
+    Blacklist,
+    Whitelist,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct InspectorFilter {
+    mode: ComponentFilterMode,
+    components: FxHashSet<TypeId>,
+}
+
+impl InspectorFilter {
+    pub fn add_component<T: 'static>(&mut self) {
+        self.components.insert(TypeId::of::<T>());
+    }
+
+    pub fn remove_component<T: 'static>(&mut self) {
+        self.components.remove(&TypeId::of::<T>());
+    }
+
+    pub fn should_skip(&self, component_type: &TypeId) -> bool {
+        let contains = self.components.contains(&component_type);
+
+        match self.mode {
+            ComponentFilterMode::Blacklist => contains,
+            ComponentFilterMode::Whitelist => !contains,
+        }
+    }
+}
+
+pub fn ui_for_entities_filtered_with_options<F: QueryFilter>(
+    world: &mut World,
+    ui: &mut egui::Ui,
+    with_children: bool,
+    filter: &F,
+    options: &InspectorFilter,
+) where
+    F: EntityFilter,
+{
+    let type_registry = world.resource::<AppTypeRegistry>().0.clone();
+    let type_registry = type_registry.read();
+
+    let mut root_entities = world.query_filtered::<Entity, F::StaticFilter>();
+    let mut entities = root_entities.iter(world).collect::<Vec<_>>();
+
+    filter.filter_entities(world, &mut entities);
+
+    entities.sort();
+
+    let id = egui::Id::new("world ui");
+    for entity in entities {
+        let id = id.with(entity);
+
+        let entity_name = guess_entity_name(world, entity);
+
+        egui::CollapsingHeader::new(&entity_name)
+            .id_salt(id)
+            .show(ui, |ui| {
+                if with_children {
+                    ui_for_entity_with_children_inner_with_options(
+                        world,
+                        entity,
+                        ui,
+                        id,
+                        &type_registry,
+                        filter,
+                        options,
+                    );
+                } else {
+                    let mut queue = CommandQueue::default();
+                    ui_for_entity_components_with_options(
+                        &mut world.into(),
+                        Some(&mut queue),
+                        entity,
+                        ui,
+                        id,
+                        &type_registry,
+                        options,
                     );
                     queue.apply(world);
                 }
@@ -605,6 +694,52 @@ fn ui_for_entity_with_children_inner<F>(
     queue.apply(world);
 }
 
+fn ui_for_entity_with_children_inner_with_options<F>(
+    world: &mut World,
+    entity: Entity,
+    ui: &mut egui::Ui,
+    id: egui::Id,
+    type_registry: &TypeRegistry,
+    filter: &F,
+    options: &InspectorFilter,
+) where
+    F: EntityFilter,
+{
+    let mut queue = CommandQueue::default();
+    ui_for_entity_components(
+        &mut world.into(),
+        Some(&mut queue),
+        entity,
+        ui,
+        id,
+        type_registry,
+    );
+
+    let children = world
+        .get::<Children>(entity)
+        .map(|children| children.iter().collect::<Vec<_>>());
+    if let Some(mut children) = children
+        && !children.is_empty()
+    {
+        filter.filter_entities(world, &mut children);
+        ui.label("Children");
+        for child in children {
+            let id = id.with(child);
+
+            let child_entity_name = guess_entity_name(world, child);
+            egui::CollapsingHeader::new(&child_entity_name)
+                .id_salt(id)
+                .show(ui, |ui| {
+                    ui.label(&child_entity_name);
+
+                    ui_for_entity_with_children_inner_with_options(world, child, ui, id, type_registry, filter, options);
+                });
+        }
+    }
+
+    queue.apply(world);
+}
+
 /// Display the components of the given entity
 pub fn ui_for_entity(world: &mut World, entity: Entity, ui: &mut egui::Ui) {
     let type_registry = world.resource::<AppTypeRegistry>().0.clone();
@@ -640,6 +775,7 @@ pub(crate) fn ui_for_entity_components(
     };
 
     for (name, component_id, component_type_id, size) in components {
+
         let id = id.with(component_id);
 
         let header = egui::CollapsingHeader::new(&name).id_salt(id);
@@ -648,6 +784,144 @@ pub(crate) fn ui_for_entity_components(
             header.show(ui, |ui| errors::missing_type_id(ui, &name));
             continue;
         };
+
+        #[cfg(feature = "documentation")]
+        let type_docs = type_registry
+            .get_type_info(component_type_id)
+            .and_then(|info| info.docs());
+
+        if size == 0 {
+            ui.indent(id, |ui| {
+                let _response = ui.label(&name);
+                #[cfg(feature = "documentation")]
+                crate::egui_utils::show_docs(_response, type_docs);
+            });
+            continue;
+        }
+
+        // create a context with access to the world except for the currently viewed component
+        let (mut component_view, world) = world.split_off_component((entity, component_type_id));
+        let mut cx = Context {
+            world: Some(world),
+            #[allow(clippy::needless_option_as_deref)]
+            queue: queue.as_deref_mut(),
+        };
+
+        let value = match component_view.get_entity_component_reflect(
+            entity,
+            component_type_id,
+            type_registry,
+        ) {
+            Ok(value) => value,
+            Err(e) => {
+                ui.indent(id, |ui| {
+                    let response = ui.label(egui::RichText::new(&name).underline());
+                    response.on_hover_ui(|ui| errors::no_access(e, ui, &name));
+                });
+                continue;
+            }
+        };
+
+        let changed_by = match &value {
+            ReflectBorrow::Mutable(val) => val.changed_by().into_option(),
+            ReflectBorrow::Immutable(_) => None,
+        };
+
+        if value.is_changed() {
+            #[cfg(feature = "highlight_changes")]
+            set_highlight_style(ui);
+        }
+
+        let _response = header.show(ui, |ui| {
+            ui.reset_style();
+
+            let mut env = InspectorUi::for_bevy(type_registry, &mut cx);
+            let id = id.with(component_id);
+            let options = &();
+
+            match value {
+                ReflectBorrow::Mutable(mut value) => {
+                    let changed = env.ui_for_reflect_with_options(
+                        value.bypass_change_detection().as_partial_reflect_mut(),
+                        ui,
+                        id,
+                        options,
+                    );
+
+                    if changed {
+                        value.set_changed();
+                    }
+                }
+                ReflectBorrow::Immutable(value) => env.ui_for_reflect_readonly_with_options(
+                    value.as_partial_reflect(),
+                    ui,
+                    id,
+                    options,
+                ),
+            };
+        });
+
+        let response = _response.header_response;
+
+        if let Some(location) = changed_by {
+            response.context_menu(|ui| {
+                ui.label("Last change:");
+                let path = Path::new(location.file());
+                let pretty = utils::trim_cargo_registry_path(path);
+
+                if ui
+                    .button(format!(
+                        "{}:{}:{}",
+                        pretty.as_deref().unwrap_or(path).display(),
+                        location.line(),
+                        location.column()
+                    ))
+                    .clicked()
+                {
+                    if let Err(e) = utils::open_file_at(location) {
+                        bevy_log::error!("Failed to open last change location: {}", e);
+                    } else {
+                        bevy_log::info!("Successfully opened {location}");
+                    }
+                }
+            });
+        }
+
+        #[cfg(feature = "documentation")]
+        crate::egui_utils::show_docs(response, type_docs);
+
+        ui.reset_style();
+    }
+}
+
+pub(crate) fn ui_for_entity_components_with_options(
+    world: &mut RestrictedWorldView<'_>,
+    mut queue: Option<&mut CommandQueue>,
+    entity: Entity,
+    ui: &mut egui::Ui,
+    id: egui::Id,
+    type_registry: &TypeRegistry,
+    options: &InspectorFilter,
+) {
+    let Ok(components) = components_of_entity(world, entity) else {
+        errors::nonexistent_entity(ui, entity);
+        return;
+    };
+
+    for (name, component_id, component_type_id, size) in components {
+
+        let id = id.with(component_id);
+
+        let header = egui::CollapsingHeader::new(&name).id_salt(id);
+
+        let Some(component_type_id) = component_type_id else {
+            header.show(ui, |ui| errors::missing_type_id(ui, &name));
+            continue;
+        };
+
+        if options.should_skip(&component_type_id) {
+            continue;
+        }
 
         #[cfg(feature = "documentation")]
         let type_docs = type_registry
