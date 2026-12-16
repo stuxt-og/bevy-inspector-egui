@@ -334,8 +334,8 @@ pub enum ComponentFilterMode {
 
 #[derive(Debug, Clone, Default)]
 pub struct InspectorFilter {
-    mode: ComponentFilterMode,
-    components: FxHashSet<TypeId>,
+    pub mode: ComponentFilterMode,
+    pub components: FxHashSet<TypeId>,
 }
 
 impl InspectorFilter {
