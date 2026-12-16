@@ -339,12 +339,16 @@ pub struct InspectorFilter {
 }
 
 impl InspectorFilter {
-    pub fn add_component<T: 'static>(&mut self) {
+    pub fn add_component<T: 'static>(mut self) -> Self {
         self.components.insert(TypeId::of::<T>());
+
+        self
     }
 
-    pub fn remove_component<T: 'static>(&mut self) {
+    pub fn remove_component<T: 'static>(mut self) -> Self {
         self.components.remove(&TypeId::of::<T>());
+
+        self
     }
 
     pub fn should_skip(&self, component_type: &TypeId) -> bool {
