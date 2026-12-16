@@ -366,7 +366,7 @@ pub fn ui_for_entities_filtered_with_options<F: QueryFilter>(
     ui: &mut egui::Ui,
     with_children: bool,
     filter: &F,
-    options: &InspectorFilter,
+    options: InspectorFilter,
 ) where
     F: EntityFilter,
 {
@@ -705,7 +705,7 @@ fn ui_for_entity_with_children_inner_with_options<F>(
     id: egui::Id,
     type_registry: &TypeRegistry,
     filter: &F,
-    options: &InspectorFilter,
+    options: InspectorFilter,
 ) where
     F: EntityFilter,
 {
@@ -905,7 +905,7 @@ pub(crate) fn ui_for_entity_components_with_options(
     ui: &mut egui::Ui,
     id: egui::Id,
     type_registry: &TypeRegistry,
-    options: &InspectorFilter,
+    options: InspectorFilter,
 ) {
     let Ok(components) = components_of_entity(world, entity) else {
         errors::nonexistent_entity(ui, entity);
@@ -1182,7 +1182,7 @@ pub fn ui_for_entities_shared_components_with_options(
     world: &mut World,
     entities: &[Entity],
     ui: &mut egui::Ui,
-    options: &InspectorFilter,
+    options: InspectorFilter,
 ) {
     let type_registry = world.resource::<AppTypeRegistry>().0.clone();
     let type_registry = type_registry.read();
