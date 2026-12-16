@@ -339,6 +339,12 @@ pub struct InspectorFilter {
 }
 
 impl InspectorFilter {
+    pub fn set_mode(mut self, mode: ComponentFilterMode) -> Self {
+        self.mode = mode;
+
+        self
+    }
+    
     pub fn add_component<T: 'static>(mut self) -> Self {
         self.components.insert(TypeId::of::<T>());
 
