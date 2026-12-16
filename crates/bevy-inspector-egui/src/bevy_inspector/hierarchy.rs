@@ -344,3 +344,15 @@ impl SelectedEntities {
         self.entities.as_slice()
     }
 }
+
+impl FromIterator<Entity> for SelectedEntities {
+    fn from_iter<I: IntoIterator<Item = Entity>>(iter: I) -> Self {
+        let mut selected = Self::default();
+
+        for entity in iter {
+            selected.insert(entity);
+        }
+
+        selected
+    }
+}
