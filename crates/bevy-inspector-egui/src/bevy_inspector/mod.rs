@@ -1123,6 +1123,9 @@ pub fn ui_for_entities_shared_components(
     let id = egui::Id::NULL;
     for (name, component_id, component_type_id, size) in components {
         let id = id.with(component_id);
+        
+
+
         egui::CollapsingHeader::new(&name)
             .id_salt(id)
             .show(ui, |ui| {
@@ -1201,6 +1204,12 @@ pub fn ui_for_entities_shared_components_with_options(
         return errors::nonexistent_entity(ui, first);
     };
 
+    components.retain(|(_, _, component_type_id, _)| {
+        !component_type_id
+            .as_ref()
+            .is_some_and(|type_id| options.should_skip(type_id))
+    });
+
     for &entity in entities.iter().skip(1) {
         components.retain(|(_, id, _, _)| {
             world
@@ -1247,9 +1256,7 @@ pub fn ui_for_entities_shared_components_with_options(
                         )
                     } {
                         Ok(value) => {
-                            if !options.should_skip(&component_type_id) {
-                                values.push(value);
-                            }
+                            values.push(value);
                         }
                         Err(error) => {
                             errors::no_access(error, ui, &name);
