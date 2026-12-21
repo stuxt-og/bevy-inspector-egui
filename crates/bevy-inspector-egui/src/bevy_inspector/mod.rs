@@ -904,7 +904,7 @@ pub(crate) fn ui_for_entity_components(
     }
 }
 
-pub(crate) fn ui_for_entity_components_with_options(
+pub fn ui_for_entity_components_with_options(
     world: &mut RestrictedWorldView<'_>,
     mut queue: Option<&mut CommandQueue>,
     entity: Entity,
