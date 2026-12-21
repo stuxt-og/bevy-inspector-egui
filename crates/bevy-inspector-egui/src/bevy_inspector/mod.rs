@@ -407,7 +407,7 @@ pub fn ui_for_entities_filtered_with_options<F: QueryFilter>(
                     );
                 } else {
                     let mut queue = CommandQueue::default();
-                    ui_for_entity_components_with_options(
+                    ui_for_entity_components_with_options_inner(
                         &mut world.into(),
                         Some(&mut queue),
                         entity,
@@ -904,7 +904,38 @@ pub(crate) fn ui_for_entity_components(
     }
 }
 
-pub fn ui_for_entity_components_with_options(
+pub fn ui_for_entity_with_options(
+    world: &mut World,
+    ui: &mut egui::Ui,
+    entity: Entity,
+    options: InspectorFilter,
+) {
+    let type_registry = world.resource::<AppTypeRegistry>().0.clone();
+    let type_registry = type_registry.read();
+
+    let id = egui::Id::new("world ui");
+    let id = id.with(entity);
+
+    let entity_name = guess_entity_name(world, entity);
+
+    egui::CollapsingHeader::new(&entity_name)
+        .id_salt(id)
+        .show(ui, |ui| {
+            let mut queue = CommandQueue::default();
+            ui_for_entity_components_with_options_inner(
+                &mut world.into(),
+                Some(&mut queue),
+                entity,
+                ui,
+                id,
+                &type_registry,
+                &options,
+            );
+            queue.apply(world);
+    });
+}
+
+pub(crate) fn ui_for_entity_components_with_options_inner(
     world: &mut RestrictedWorldView<'_>,
     mut queue: Option<&mut CommandQueue>,
     entity: Entity,
